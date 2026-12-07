@@ -31,6 +31,11 @@ The INA sensor and the OLED share the I2C bus on the ESP8266's default pins (SDA
 
 By default the INA breakout boards can not support 25 amps.  You normally have to change the shunt resistor.  I used a 2 watt / 0.002 Ohm.  If you can find one with a 0.002 or 0.001 ohm resistor buy that, if not you need a hot air rework station to replace the SMD resistor.  Once the reistor is changed make a thick solder bridge between it and the incoming and outgoing power wires.  Don't use the screw terminals, the circuit board traces won't handle 25 amps.
 
+<p>
+  <img src="images/inside.jpg" width="380" alt="Inside the meter: INA228 and ESP8266 in the base, OLED in the lid">
+  <img src="images/shunt.jpg" width="380" alt="Close-up of the INA228 with the shunt soldered straight to the power wires">
+</p>
+
 I used an INA228 because that's what I had at the time, you can also use the INA226. Change the define at the top of the source code:
 
 ```
