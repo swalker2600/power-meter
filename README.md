@@ -74,7 +74,11 @@ If the saved network can't be reached within 15 seconds, the meter falls back to
 
 ### Dashboard
 
-Open the meter's IP address in a browser to see live charts of volts, amps, watts and watt hours. Chart.js is built into the firmware (gzipped, about 70 KB of flash), so the dashboard works with no internet connection.
+Open the meter's IP address in a browser to see live charts of volts, amps, watts and watt hours.
+
+![Web dashboard](images/dashboard.png)
+
+Chart.js is built into the firmware (gzipped, about 70 KB of flash), so the dashboard works with no internet connection.
 
 To update Chart.js, download a new `chart.umd.js` and run `tools/embed_chartjs.py path/to/chart.umd.js` to regenerate `firmware/power-meter/chart_js.h`.
 
