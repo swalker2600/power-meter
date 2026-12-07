@@ -4,8 +4,8 @@
   released under the GNU GPL v3
 
   setup_html - Wi-Fi setup form, shown in setup (access point) mode
-  index_html - live dashboard; Chart.js is loaded from a CDN, so the
-               browser viewing it needs internet access
+  index_html - live dashboard; Chart.js is served by the meter itself
+               from chart_js.h (/chart.umd.js)
 */
 
 #pragma once
@@ -41,7 +41,7 @@ const char index_html[] PROGMEM = R"WEBPAGE(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/chart.umd.js"></script>
 
   <style>
     body {

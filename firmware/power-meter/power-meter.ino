@@ -11,6 +11,7 @@
   - Shows the readings on the OLED.
   - Serves a web page with live charts; readings are pushed to the
     browser over a WebSocket (/ws).  The page can reset the Wh counter.
+    Chart.js is built into the firmware, so no internet is needed.
   - Wi-Fi credentials and the Wh total are kept in EEPROM (flash).
     If no network is saved, or the saved one can't be reached, the
     meter starts an open access point called "PowerMeter" with a setup
@@ -31,6 +32,7 @@
 // generate prototypes from JavaScript functions inside a string, so
 // keeping the HTML out of the .ino works around that.
 #include "html.h"
+#include "chart_js.h"   // gzipped Chart.js, served at /chart.umd.js
 
 // ---------------------------------------------------------------------
 // hardware / configuration
@@ -245,6 +247,15 @@ void setupWebServer() {
   // In setup mode "/" is the Wi-Fi form, otherwise the dashboard.
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send_P(200, "text/html", setupPortal ? setup_html : index_html);
+  });
+
+  // Chart.js, stored gzipped in flash.  Browsers unzip it themselves.
+  server.on("/chart.umd.js", HTTP_GET, [](AsyncWebServerRequest *request) {
+    AsyncWebServerResponse *response = request->beginResponse(
+      200, "application/javascript", chart_js_gz, chart_js_gz_len);
+    response->addHeader("Content-Encoding", "gzip");
+    response->addHeader("Cache-Control", "max-age=86400");
+    request->send(response);
   });
 
   // Wi-Fi setup form target.

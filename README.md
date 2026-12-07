@@ -61,7 +61,9 @@ If the saved network can't be reached within 15 seconds, the meter falls back to
 
 ### Dashboard
 
-Open the meter's IP address in a browser to see live charts of volts, amps, watts and watt hours. The page loads Chart.js from a CDN, so the browser needs internet access.
+Open the meter's IP address in a browser to see live charts of volts, amps, watts and watt hours. Chart.js is built into the firmware (gzipped, about 70 KB of flash), so the dashboard works with no internet connection.
+
+To update Chart.js, download a new `chart.umd.js` and run `tools/embed_chartjs.py path/to/chart.umd.js` to regenerate `firmware/power-meter/chart_js.h`.
 
 ## Enclosure
 
@@ -77,3 +79,5 @@ See the HDHingeBox README for the full list of options, cutouts and addons if yo
 ## License
 
 GNU GPL v3. See [LICENSE](LICENSE).
+
+The embedded copy of [Chart.js](https://www.chartjs.org) in `chart_js.h` is MIT licensed by the Chart.js Contributors.
