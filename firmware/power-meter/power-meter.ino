@@ -1,0 +1,395 @@
+/*
+  Wi-Fi DC power meter
+  copyright 2026 by steve walker
+  released under the GNU GPL v3
+
+  ESP8266 + INA228 power monitor with a 128x64 SH1106 OLED and a live
+  web dashboard.
+
+  - Samples bus voltage and current every SAMPLE_INTERVAL_MS, computes
+    power and load resistance, and integrates energy in watt hours.
+  - Shows the readings on the OLED.
+  - Serves a web page with live charts; readings are pushed to the
+    browser over a WebSocket (/ws).  The page can reset the Wh counter.
+  - Wi-Fi credentials and the Wh total are kept in EEPROM (flash).
+    If no network is saved, or the saved one can't be reached, the
+    meter starts an open access point called "PowerMeter" with a setup
+    page at http://192.168.4.1 where you enter your network.
+*/
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <EEPROM.h>
+#include <ESP8266WiFi.h>
+#include <INA228.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SH110X.h>
+#include <ESPAsyncTCP.h>
+#include <ESPAsyncWebServer.h>
+
+// The web pages live in their own header.  The Arduino IDE tries to
+// generate prototypes from JavaScript functions inside a string, so
+// keeping the HTML out of the .ino works around that.
+#include "html.h"
+
+// ---------------------------------------------------------------------
+// hardware / configuration
+// ---------------------------------------------------------------------
+
+constexpr uint8_t DISPLAY_ADDRESS = 0x3C;
+constexpr uint8_t INA228_ADDRESS  = 0x41;   // change if your board uses another address
+constexpr float SHUNT_OHMS        = 0.002f;
+constexpr float MAX_CURRENT_AMPS  = 25.0f;
+
+constexpr uint32_t SAMPLE_INTERVAL_MS  = 500;
+constexpr uint32_t WH_SAVE_INTERVAL_MS = 10UL * 60UL * 1000UL;  // save Wh every 10 minutes
+constexpr uint32_t WIFI_TIMEOUT_MS     = 15000;
+constexpr size_t   EEPROM_BYTES        = 256;
+
+const char *SETUP_AP_NAME = "PowerMeter";   // open access point used for setup
+
+// Common 128x64 SH1106 I2C display.
+Adafruit_SH1106G display(128, 64, &Wire, -1);
+INA228 ina(INA228_ADDRESS);
+
+AsyncWebServer server(80);
+AsyncWebSocket ws("/ws");
+
+// ---------------------------------------------------------------------
+// state
+// ---------------------------------------------------------------------
+
+bool sensorReady = false;
+uint32_t lastSampleMs = 0;
+uint32_t lastWhSaveMs = 0;
+uint32_t lastSampleForWhMs = 0;
+
+float voltage = 0.0f;
+float current = 0.0f;
+float power = 0.0f;
+float resistance = 0.0f;
+double wattHours = 0.0;
+
+char essid[33];      // up to 32 SSID bytes + '\0'
+char password[64];   // up to 63 password bytes + '\0'
+
+bool setupPortal = false;
+bool restartPending = false;
+uint32_t restartAt = 0;
+
+// ---------------------------------------------------------------------
+// non-volatile storage
+// ---------------------------------------------------------------------
+
+struct nvData {
+  uint32_t magic;
+  char essid[33];
+  char password[64];
+  double wattHours;
+};
+
+// Change the magic whenever the layout of nvData changes.
+constexpr uint32_t EEPROM_MAGIC = 0x57484D32;  // "WHM2"
+
+void loadNVData() {
+  nvData saved{};
+  EEPROM.get(0, saved);
+
+  if (saved.magic == EEPROM_MAGIC) {
+    // Force termination in case EEPROM contains malformed data.
+    saved.essid[sizeof(saved.essid) - 1] = '\0';
+    saved.password[sizeof(saved.password) - 1] = '\0';
+
+    strncpy(essid, saved.essid, sizeof(essid) - 1);
+    essid[sizeof(essid) - 1] = '\0';
+
+    strncpy(password, saved.password, sizeof(password) - 1);
+    password[sizeof(password) - 1] = '\0';
+
+    wattHours = (isfinite(saved.wattHours) && saved.wattHours >= 0.0)
+                  ? saved.wattHours
+                  : 0.0;
+
+    Serial.printf("Saved SSID: %s\n", essid);
+  } else {
+    essid[0] = '\0';
+    password[0] = '\0';
+    wattHours = 0.0;
+  }
+}
+
+void saveNVData() {
+  nvData saved{};
+  saved.magic = EEPROM_MAGIC;
+  strncpy(saved.essid, essid, sizeof(saved.essid) - 1);
+  strncpy(saved.password, password, sizeof(saved.password) - 1);
+  saved.wattHours = wattHours;
+
+  EEPROM.put(0, saved);
+  bool committed = EEPROM.commit();
+  Serial.printf("EEPROM commit: %s; saved SSID: '%s'\n",
+                committed ? "OK" : "FAILED", essid);
+
+  lastWhSaveMs = millis();
+}
+
+// ---------------------------------------------------------------------
+// measurement and display
+// ---------------------------------------------------------------------
+
+void readINA228() {
+  if (!sensorReady) return;
+
+  const uint32_t now = millis();
+  const uint32_t elapsedMs = lastSampleForWhMs ? now - lastSampleForWhMs : 0;
+  lastSampleForWhMs = now;
+
+  // Round to mV / mA.
+  voltage = round(ina.getBusVoltage() * 1000.0) / 1000.0;
+  current = round(ina.getCurrent() * 1000.0) / 1000.0;
+
+  // Ignore noise around zero.
+  if (fabsf(current) < 0.005f)
+    current = 0.0f;
+
+  power = voltage * current;
+  resistance = (fabsf(current) > 0.0001f) ? fabsf(voltage / current) : 0.0f;
+
+  // Integrate power in Wh.  Signed power allows net energy to decrease
+  // if the measured current reverses direction.
+  if (elapsedMs > 0) {
+    wattHours += (double)power * ((double)elapsedMs / 3600000.0);
+  }
+}
+
+void updateDisplay() {
+  char line[32];
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SH110X_WHITE);
+
+  snprintf(line, sizeof(line), "V: %.3f V", voltage);
+  display.setCursor(0, 0);
+  display.println(line);
+
+  snprintf(line, sizeof(line), "I: %.3f A", current);
+  display.setCursor(0, 11);
+  display.println(line);
+
+  snprintf(line, sizeof(line), "P: %.3f W", power);
+  display.setCursor(0, 22);
+  display.println(line);
+
+  snprintf(line, sizeof(line), "R: %.2f ohm", resistance);
+  display.setCursor(0, 33);
+  display.println(line);
+
+  snprintf(line, sizeof(line), "Energy: %.3f Wh", wattHours);
+  display.setCursor(0, 44);
+  display.println(line);
+
+  snprintf(line, sizeof(line), "Free RAM: %lu bytes", (unsigned long)ESP.getFreeHeap());
+  display.setCursor(0, 55);
+  display.println(line);
+
+  display.display();
+}
+
+void showMessage(const char *msg) {
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.print(msg);
+  display.display();
+}
+
+// ---------------------------------------------------------------------
+// web server / WebSocket
+// ---------------------------------------------------------------------
+
+void handleWebSocketMessage(void *arg, uint8_t *data, size_t len) {
+  AwsFrameInfo *info = (AwsFrameInfo *)arg;
+
+  // Only handle complete, single-frame text messages.
+  if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
+    if (len == strlen("resetWattHours") &&
+        memcmp(data, "resetWattHours", len) == 0) {
+      wattHours = 0.0;
+    }
+  }
+}
+
+void onWebSocketEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
+                      AwsEventType type, void *arg, uint8_t *data, size_t len) {
+  if (type == WS_EVT_DATA) {
+    handleWebSocketMessage(arg, data, len);
+  }
+}
+
+// Push the latest readings to every connected browser as JSON.
+void sendPowerData() {
+  char json[200];
+
+  snprintf(json, sizeof(json),
+           "{\"voltage\":%.3f,\"current\":%.3f,\"power\":%.3f,"
+           "\"resistance\":%.3f,\"wattHours\":%.6f}",
+           voltage, current, power, resistance, wattHours);
+
+  ws.textAll(json);
+}
+
+void setupWebServer() {
+  ws.onEvent(onWebSocketEvent);
+  server.addHandler(&ws);
+
+  // In setup mode "/" is the Wi-Fi form, otherwise the dashboard.
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send_P(200, "text/html", setupPortal ? setup_html : index_html);
+  });
+
+  // Wi-Fi setup form target.
+  server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("ssid", true) ||
+        !request->hasParam("password", true)) {
+      request->send(400, "text/plain", "Missing network name or password.");
+      return;
+    }
+
+    String newSsid = request->getParam("ssid", true)->value();
+    String newPassword = request->getParam("password", true)->value();
+
+    if (newSsid.length() == 0 || newSsid.length() > 32 ||
+        newPassword.length() > 63) {
+      request->send(400, "text/plain", "SSID or password is too long.");
+      return;
+    }
+
+    newSsid.toCharArray(essid, sizeof(essid));
+    newPassword.toCharArray(password, sizeof(password));
+
+    saveNVData();
+
+    request->send(200, "text/html",
+                  "<p>Settings saved. The device is restarting.</p>");
+
+    // Restart from loop() so the response can be sent first.
+    restartPending = true;
+    restartAt = millis() + 1000;
+  });
+
+  server.begin();
+}
+
+// ---------------------------------------------------------------------
+// Wi-Fi
+// ---------------------------------------------------------------------
+
+// Try the saved network.  Returns true when connected.
+bool connectToSavedWiFi() {
+  if (essid[0] == '\0') return false;
+
+  char msg[64];
+  snprintf(msg, sizeof(msg), "Connecting to %s", essid);
+  showMessage(msg);
+  delay(1000);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(essid, password);
+  Serial.printf("Connecting to saved Wi-Fi: %s", essid);
+
+  const uint32_t startMs = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startMs < WIFI_TIMEOUT_MS) {
+    snprintf(msg, sizeof(msg), "Trying %s (%lus)", essid,
+             (unsigned long)((millis() - startMs) / 1000));
+    showMessage(msg);
+    delay(100);
+    Serial.print(".");
+  }
+  Serial.println();
+
+  return WiFi.status() == WL_CONNECTED;
+}
+
+// Start an open access point that serves the Wi-Fi setup page.
+void startSetupPortal() {
+  showMessage("Setup Mode\nConnect to essid PowerMeter with no password\nhttp://192.168.4.1");
+  delay(1000);
+
+  Serial.println("Wi-Fi connection failed; starting setup AP.");
+
+  WiFi.disconnect();
+  WiFi.mode(WIFI_AP);
+
+  // No password argument means an open access point.
+  if (WiFi.softAP(SETUP_AP_NAME)) {
+    setupPortal = true;
+    Serial.print("Setup AP started. Open http://");
+    Serial.println(WiFi.softAPIP());
+  } else {
+    Serial.println("Failed to start setup AP.");
+  }
+}
+
+// ---------------------------------------------------------------------
+// setup / loop
+// ---------------------------------------------------------------------
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("starting up...");
+
+  EEPROM.begin(EEPROM_BYTES);
+  loadNVData();
+
+  Wire.begin();
+
+  sensorReady = ina.begin();
+  if (sensorReady) {
+    // Sets the sensor's shunt calibration and current range.
+    ina.setMaxCurrentShunt(MAX_CURRENT_AMPS, SHUNT_OHMS);
+  } else {
+    Serial.println(F("INA228 not found; sensor readings will remain zero"));
+  }
+
+  display.begin(DISPLAY_ADDRESS, true);
+  display.setTextSize(1);
+  display.setTextColor(SH110X_WHITE);
+  showMessage("Starting WiFi...");
+
+  setupPortal = false;
+  if (connectToSavedWiFi()) {
+    char msg[48];
+    snprintf(msg, sizeof(msg), "Connected %s", essid);
+    showMessage(msg);
+
+    Serial.print("Connected. IP: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    startSetupPortal();
+  }
+
+  setupWebServer();
+  Serial.println("setup() finished.");
+}
+
+void loop() {
+  const uint32_t now = millis();
+
+  if (restartPending && static_cast<int32_t>(now - restartAt) >= 0) {
+    ESP.restart();
+  }
+
+  if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
+    lastSampleMs = now;
+    readINA228();
+    updateDisplay();
+    sendPowerData();
+  }
+
+  // Avoid wearing out the flash: only save the Wh total periodically.
+  if (now - lastWhSaveMs >= WH_SAVE_INTERVAL_MS) {
+    saveNVData();
+  }
+
+  ws.cleanupClients();
+}

@@ -1,0 +1,18 @@
+# Arduino / PlatformIO build output
+build/
+*.bin
+*.elf
+*.hex
+.pio/
+
+# OpenSCAD exports
+*.stl
+*.3mf
+*.amf
+*.off
+
+# editor / OS
+.vscode/
+*.swp
+*~
+.DS_Store
