@@ -22,12 +22,16 @@ It measures bus voltage and current twice a second, and works out power, load re
 | Part | Notes |
 |---|---|
 | ESP8266 board | NodeMCU, Wemos D1 mini or similar |
-| INA228 breakout | I2C address `0x41` (change `INA228_ADDRESS` if yours differs) |
+| INA228/226 breakout | I2C address `0x41` (change `INA228_ADDRESS` if yours differs) |
 | Shunt resistor | 2 mΩ (`SHUNT_OHMS`), sized for `MAX_CURRENT_AMPS` = 25 A |
 | 1.3" SH1106 OLED | 128x64, I2C address `0x3C` |
 | 2 x XT60 male | power in / power out |
 
 The INA228 and the OLED share the I2C bus on the ESP8266's default pins (SDA = GPIO4/D2, SCL = GPIO5/D1).
+
+By default the INA breakout boards can not support 25 amps.  You normally have to change the shunt resistor.  I used a 2 watt / 0.002 Ohm.  If you can find one with a 0.002 or 0.001 ohm resistor buy that, if not you need a hot air rework station to replace the SMD resistor.  Once the reistor is changed make a thick solder bridge between it and the incoming and outgoing power wires.  Don't use the screw terminals, the circuit board traces won't handle 25 amps.
+
+I used an INA228 because that's what I had at the time, you can also use the INA226. Change the define at the top of the source code.
 
 ## Firmware
 

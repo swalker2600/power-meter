@@ -3,7 +3,7 @@
   copyright 2026 by steve walker
   released under the GNU GPL v3
 
-  ESP8266 + INA228 power monitor with a 128x64 SH1106 OLED and a live
+  ESP8266 + INA228 (or INA226) power monitor with a 128x64 SH1106 OLED and a live
   web dashboard.
 
   - Samples bus voltage and current every SAMPLE_INTERVAL_MS, computes
@@ -22,11 +22,35 @@
 #include <Wire.h>
 #include <EEPROM.h>
 #include <ESP8266WiFi.h>
-#include <INA228.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SH110X.h>
 #include <ESPAsyncTCP.h>
 #include <ESPAsyncWebServer.h>
+
+// ---------------------------------------------------------------------
+// current sensor: uncomment exactly one
+// ---------------------------------------------------------------------
+//
+// INA228: 20-bit, bus voltage up to 85 V
+// INA226: 16-bit, bus voltage up to 36 V, shunt voltage at full scale
+//         (MAX_CURRENT_AMPS * SHUNT_OHMS) must be <= 81.9 mV
+
+#define SENSOR_INA228
+//#define SENSOR_INA226
+
+#if defined(SENSOR_INA228) && defined(SENSOR_INA226)
+  #error "Define only one of SENSOR_INA228 or SENSOR_INA226"
+#elif defined(SENSOR_INA228)
+  #include <INA228.h>
+  typedef INA228 PowerSensor;
+  #define SENSOR_NAME "INA228"
+#elif defined(SENSOR_INA226)
+  #include <INA226.h>
+  typedef INA226 PowerSensor;
+  #define SENSOR_NAME "INA226"
+#else
+  #error "Define SENSOR_INA228 or SENSOR_INA226"
+#endif
 
 // The web pages live in their own header.  The Arduino IDE tries to
 // generate prototypes from JavaScript functions inside a string, so
@@ -39,7 +63,7 @@
 // ---------------------------------------------------------------------
 
 constexpr uint8_t DISPLAY_ADDRESS = 0x3C;
-constexpr uint8_t INA228_ADDRESS  = 0x41;   // change if your board uses another address
+constexpr uint8_t SENSOR_ADDRESS  = 0x41;   // INA228/INA226 I2C address, change to match your board
 constexpr float SHUNT_OHMS        = 0.002f;
 constexpr float MAX_CURRENT_AMPS  = 25.0f;
 
@@ -52,7 +76,7 @@ const char *SETUP_AP_NAME = "PowerMeter";   // open access point used for setup
 
 // Common 128x64 SH1106 I2C display.
 Adafruit_SH1106G display(128, 64, &Wire, -1);
-INA228 ina(INA228_ADDRESS);
+PowerSensor ina(SENSOR_ADDRESS);
 
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
@@ -139,7 +163,7 @@ void saveNVData() {
 // measurement and display
 // ---------------------------------------------------------------------
 
-void readINA228() {
+void readSensor() {
   if (!sensorReady) return;
 
   const uint32_t now = millis();
@@ -357,9 +381,12 @@ void setup() {
   sensorReady = ina.begin();
   if (sensorReady) {
     // Sets the sensor's shunt calibration and current range.
-    ina.setMaxCurrentShunt(MAX_CURRENT_AMPS, SHUNT_OHMS);
+    int err = ina.setMaxCurrentShunt(MAX_CURRENT_AMPS, SHUNT_OHMS);
+    if (err != 0) {
+      Serial.printf(SENSOR_NAME " calibration failed (error %d); check SHUNT_OHMS and MAX_CURRENT_AMPS\n", err);
+    }
   } else {
-    Serial.println(F("INA228 not found; sensor readings will remain zero"));
+    Serial.println(F(SENSOR_NAME " not found; sensor readings will remain zero"));
   }
 
   display.begin(DISPLAY_ADDRESS, true);
@@ -392,7 +419,7 @@ void loop() {
 
   if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
     lastSampleMs = now;
-    readINA228();
+    readSensor();
     updateDisplay();
     sendPowerData();
   }
