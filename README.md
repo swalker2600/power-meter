@@ -4,6 +4,8 @@ A Wi-Fi DC power meter built on an ESP8266 and a TI INA228 current/voltage senso
 
 ![license](https://img.shields.io/badge/license-GPLv3-blue)
 
+![The power meter in its enclosure](images/power-meter.jpg)
+
 It measures bus voltage and current twice a second, and works out power, load resistance and energy used (Wh). Readings are shown on a small OLED and on a web dashboard with live charts that any phone or computer on the same network can open.
 
 ## Features
@@ -68,6 +70,8 @@ To update Chart.js, download a new `chart.umd.js` and run `tools/embed_chartjs.p
 ## Enclosure
 
 The enclosure is in [`enclosure`](enclosure) and was made with my [HD Project Box Builder](https://github.com/swalker2600/HDHingeBox) for OpenSCAD. It is a hinged box with magnet closers, an OLED window in the lid, an XT60 port on each end and a USB slot for the microcontroller.
+
+![Enclosure render: closed, and laid out for printing](images/enclosure.png)
 
 1. Open `enclosure/power-meter-enclosure.scad` in [OpenSCAD](https://openscad.org/).
 2. Render (F6) and export STL. With `inplace = false` the lid and base are laid out side by side for printing.
