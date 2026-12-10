@@ -15,9 +15,6 @@
 	ln -s ~/github/HDHingeBox ~/.local/share/OpenSCAD/libraries/HDHingeBox
 */
 
-// helper variables used by other settings go above the include
-span = 70;
-
 include <HDHingeBox/HDHingeBox.scad>   // must come before the settings
 
 $fa = 1;
@@ -75,8 +72,6 @@ cutouts = [
 	[enable,"base",sFront,10,-5,0,"usbc"],
 	[enable,"top", sTop,0,-20,0,"cylinder",[40,4]],
 	[enable,"top", sTop,0,30,0,"display-oled128x64-2.42in"],
-	[enable,"top", sTop,span/2,-15,0,"button",[2,2,1,1,6]],
-	[enable,"top", sTop,span/2-24,-8,0,"write",["3.3V",5,true]],
 	*/
 
 	// 1.3" oled
@@ -137,10 +132,6 @@ addons = [
 	// extra stiffening rims can go anywhere
 	[disable,"base",sBottom,0,0,0,"rim",[2,baseHeight]],
 	[disable,"top", sBottom,0,0,0,"rim",[2,topHeight]],
-
-	// button pref-board standoffs
-	[disable,"top",sTop,-span/2,-15,0,"standoffs",[2,2.8,44.5,32]],
-	[disable,"top",sTop, span/2,-15,0,"standoffs",[2,2.8,44.5,32]],
 
 	[disable,"base",sBottom,0,-20,90,"pushcage",["esp32-s3"]],
 	[disable,"base",sBottom,0,depth/2-30,0,"pushcage",["mini560-3.3"]],
