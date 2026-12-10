@@ -93,7 +93,7 @@ The enclosure is in [`enclosure`](enclosure) and was made with my [HD Project Bo
 
 ![Enclosure render: closed, and laid out for printing](images/enclosure.png)
 
-1. Open `enclosure/power-meter-enclosure.scad` in [OpenSCAD](https://openscad.org/).
+1. Install the [HDHingeBox](https://github.com/swalker2600/HDHingeBox) library (clone it and link it into your OpenSCAD library folder as `HDHingeBox`), then open `enclosure/power-meter-enclosure.scad` in [OpenSCAD](https://openscad.org/).
 2. Render (F6) and export STL. With `inplace = false` the lid and base are laid out side by side for printing.
 
 Hardware: two M3 x 25 mm screws for the hinges and four 6 mm x 3 mm magnets for the lid (two in the lid, two in the base).
