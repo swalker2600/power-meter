@@ -12,10 +12,13 @@
   - Serves a web page with live charts; readings are pushed to the
     browser over a WebSocket (/ws).  The page can reset the Wh counter.
     Chart.js is built into the firmware, so no internet is needed.
-  - Wi-Fi credentials and the Wh total are kept in EEPROM (flash).
-    If no network is saved, or the saved one can't be reached, the
-    meter starts an open access point called "PowerMeter" with a setup
-    page at http://192.168.4.1 where you enter your network.
+  - The meter first joins the network in secrets.h (WIFI_SSID /
+    WIFI_PASSWORD) at the static address STATIC_IP (set USE_STATIC_IP to
+    0 for DHCP).  If that fails it tries a network saved from the setup
+    page, and if that fails too it starts an open access point called
+    "PowerMeter" with a setup page at http://192.168.4.1.
+  - The Wh total and any network saved from the setup page are kept in
+    EEPROM (flash).
 */
 
 #include <Arduino.h>
@@ -57,6 +60,17 @@
 // keeping the HTML out of the .ino works around that.
 #include "html.h"
 #include "chart_js.h"   // gzipped Chart.js, served at /chart.umd.js
+
+// Wi-Fi network: WIFI_SSID and WIFI_PASSWORD live in secrets.h, which git
+// ignores. Copy secrets.h.example to secrets.h and fill them in.
+#include "secrets.h"
+
+// Static IP, used on the secrets.h network. Set USE_STATIC_IP to 0 for DHCP.
+#define USE_STATIC_IP 1
+IPAddress STATIC_IP(192, 168, 8, 54);
+IPAddress STATIC_GATEWAY(192, 168, 8, 1);
+IPAddress STATIC_SUBNET(255, 255, 255, 0);
+IPAddress STATIC_DNS(192, 168, 8, 1);
 
 // ---------------------------------------------------------------------
 // hardware / configuration
@@ -252,15 +266,18 @@ void onWebSocketEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
   }
 }
 
-// Push the latest readings to every connected browser as JSON.
-void sendPowerData() {
-  char json[200];
-
-  snprintf(json, sizeof(json),
+// The latest readings as JSON, for the WebSocket and /api/power.
+void powerJson(char *json, size_t size) {
+  snprintf(json, size,
            "{\"voltage\":%.3f,\"current\":%.3f,\"power\":%.3f,"
            "\"resistance\":%.3f,\"wattHours\":%.6f}",
            voltage, current, power, resistance, wattHours);
+}
 
+// Push the latest readings to every connected browser as JSON.
+void sendPowerData() {
+  char json[200];
+  powerJson(json, sizeof(json));
   ws.textAll(json);
 }
 
@@ -280,6 +297,14 @@ void setupWebServer() {
     response->addHeader("Content-Encoding", "gzip");
     response->addHeader("Cache-Control", "max-age=86400");
     request->send(response);
+  });
+
+  // The latest readings as JSON, for other boards to poll (the same data
+  // the WebSocket pushes).
+  server.on("/api/power", HTTP_GET, [](AsyncWebServerRequest *request) {
+    char json[200];
+    powerJson(json, sizeof(json));
+    request->send(200, "application/json", json);
   });
 
   // Wi-Fi setup form target.
@@ -319,22 +344,31 @@ void setupWebServer() {
 // Wi-Fi
 // ---------------------------------------------------------------------
 
-// Try the saved network.  Returns true when connected.
-bool connectToSavedWiFi() {
-  if (essid[0] == '\0') return false;
+// Try one network.  Returns true when connected.
+bool connectToWiFi(const char *ssid, const char *pass, bool staticIp) {
+  if (ssid[0] == '\0') return false;
 
   char msg[64];
-  snprintf(msg, sizeof(msg), "Connecting to %s", essid);
+  snprintf(msg, sizeof(msg), "Connecting to %s", ssid);
   showMessage(msg);
   delay(1000);
 
+  WiFi.disconnect();
   WiFi.mode(WIFI_STA);
-  WiFi.begin(essid, password);
-  Serial.printf("Connecting to saved Wi-Fi: %s", essid);
+  if (staticIp) {
+    if (!WiFi.config(STATIC_IP, STATIC_GATEWAY, STATIC_SUBNET, STATIC_DNS)) {
+      Serial.println("Static IP setup failed; using DHCP.");
+    }
+  } else {
+    // Back to DHCP for a network saved from the setup page.
+    WiFi.config(IPAddress(0, 0, 0, 0), IPAddress(0, 0, 0, 0), IPAddress(0, 0, 0, 0));
+  }
+  WiFi.begin(ssid, pass);
+  Serial.printf("Connecting to Wi-Fi: %s", ssid);
 
   const uint32_t startMs = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - startMs < WIFI_TIMEOUT_MS) {
-    snprintf(msg, sizeof(msg), "Trying %s (%lus)", essid,
+    snprintf(msg, sizeof(msg), "Trying %s (%lus)", ssid,
              (unsigned long)((millis() - startMs) / 1000));
     showMessage(msg);
     delay(100);
@@ -395,9 +429,17 @@ void setup() {
   showMessage("Starting WiFi...");
 
   setupPortal = false;
-  if (connectToSavedWiFi()) {
+  // secrets.h network first, then one saved from the setup page.
+  const char *joined = nullptr;
+  if (connectToWiFi(WIFI_SSID, WIFI_PASSWORD, USE_STATIC_IP)) {
+    joined = WIFI_SSID;
+  } else if (strcmp(essid, WIFI_SSID) != 0 && connectToWiFi(essid, password, false)) {
+    joined = essid;
+  }
+
+  if (joined) {
     char msg[48];
-    snprintf(msg, sizeof(msg), "Connected %s", essid);
+    snprintf(msg, sizeof(msg), "Connected %s", joined);
     showMessage(msg);
 
     Serial.print("Connected. IP: ");

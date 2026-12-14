@@ -2,6 +2,8 @@
 
 A Wi-Fi DC power meter built on an ESP8266 and a TI INA228 current/voltage sensor, with a 3D-printable enclosure.
 
+Part of the [Vortex Cooler](https://github.com/swalker2600/vortex-cooler) project.
+
 ![license](https://img.shields.io/badge/license-GPLv3-blue)
 
 ![The power meter in its enclosure](images/power-meter.jpg)
@@ -13,8 +15,9 @@ It measures bus voltage and current twice a second, and works out power, load re
 - Voltage, current, power, resistance and watt hours on a 1.3" 128x64 OLED
 - Web dashboard with live charts, updated over a WebSocket
 - Reset the Wh counter from the dashboard
+- `/api/power` returns the latest readings as JSON (`voltage`, `current`, `power`, `resistance`, `wattHours`) for other boards to poll
 - Wh total is saved to flash every 10 minutes, so it survives a power cycle
-- Wi-Fi setup from your phone: no credentials in the code
+- Wi-Fi credentials in a local `secrets.h` that is never committed, with a setup page on your phone as a fallback
 - XT60 in and out, up to 25 A with a 2 mΩ shunt
 
 ## Hardware
@@ -68,14 +71,21 @@ arduino-cli compile -b esp8266:esp8266:nodemcuv2 firmware/power-meter
 arduino-cli upload  -b esp8266:esp8266:nodemcuv2 -p /dev/ttyUSB0 firmware/power-meter
 ```
 
-### First start / Wi-Fi setup
+### Wi-Fi
 
-1. Power the meter. With no saved network it starts an open access point called **PowerMeter**.
+Copy `firmware/power-meter/secrets.h.example` to `secrets.h` and fill in your network before you build. `secrets.h` is not committed.
+
+At boot the meter joins that network at the static IP `192.168.8.54` (gateway and DNS `192.168.8.1`). Change `STATIC_IP` at the top of the sketch to suit your network, or set `USE_STATIC_IP` to 0 for DHCP. Its dashboard is then at <http://192.168.8.54>.
+
+If that network can't be reached within 15 seconds, the meter tries a network saved from the setup page (with DHCP), and if that fails too it starts setup mode.
+
+### Setup mode
+
+1. With no reachable network the meter starts an open access point called **PowerMeter**.
 2. Connect to it with your phone and open <http://192.168.4.1>.
 3. Enter your Wi-Fi name and password and press **Save and restart**.
 4. The meter restarts, joins your network and shows "Connected" on the OLED. Its IP address is printed on the serial monitor (115200 baud); you can also find it in your router's client list.
 
-If the saved network can't be reached within 15 seconds, the meter falls back to setup mode, so you can change networks the same way.
 
 ### Dashboard
 
