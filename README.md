@@ -48,6 +48,8 @@ I used an INA228 because that's what I had at the time, you can also use the INA
 
 The INA226 is limited to 36 V on the bus and 81.9 mV across the shunt at full scale (`MAX_CURRENT_AMPS * SHUNT_OHMS`). 25 A through 0.002 ohm is 50 mV, so that works with either chip.
 
+Each reading is the sensor's own average of 512 short conversions, about 300 ms in all (`configureAveraging()`). That keeps readings steady on a line feeding a PWM switcher, where single 1 ms conversions would land on a different part of each on/off cycle and jump around.
+
 ## Firmware
 
 The sketch is in [`firmware/power-meter`](firmware/power-meter).

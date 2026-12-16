@@ -403,6 +403,24 @@ void startSetupPortal() {
 // setup / loop
 // ---------------------------------------------------------------------
 
+// Each reading is an average over about 300 ms. The sensor's default is one ~1 ms
+// conversion, which on a PWM-switched line (a 1 kHz switcher downstream) catches a
+// different part of each on/off cycle every time, so readings jump around and don't
+// match the true average. Short conversions, not a multiple of 1 ms, spread over a
+// few hundred PWM periods fix that. Temperature isn't measured, so it's left out.
+void configureAveraging() {
+#if defined(SENSOR_INA228)
+  ina.setMode(INA228_MODE_CONT_BUS_SHUNT);
+  ina.setBusVoltageConversionTime(INA228_280_us);
+  ina.setShuntVoltageConversionTime(INA228_280_us);
+  ina.setAverage(INA228_512_SAMPLES);       // 512 x ~0.56 ms = ~290 ms
+#else
+  ina.setBusVoltageConversionTime(INA226_332_us);
+  ina.setShuntVoltageConversionTime(INA226_332_us);
+  ina.setAverage(INA226_512_SAMPLES);       // 512 x ~0.66 ms = ~340 ms
+#endif
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("starting up...");
@@ -419,6 +437,7 @@ void setup() {
     if (err != 0) {
       Serial.printf(SENSOR_NAME " calibration failed (error %d); check SHUNT_OHMS and MAX_CURRENT_AMPS\n", err);
     }
+    configureAveraging();
   } else {
     Serial.println(F(SENSOR_NAME " not found; sensor readings will remain zero"));
   }
