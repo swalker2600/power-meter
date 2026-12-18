@@ -21,14 +21,20 @@
     EEPROM (flash).
 */
 
-#include <Arduino.h>
-#include <Wire.h>
-#include <EEPROM.h>
-#include <ESP8266WiFi.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SH110X.h>
+#include <Arduino.h>
+#include <EEPROM.h>
+#include <ESP8266WiFi.h>
 #include <ESPAsyncTCP.h>
 #include <ESPAsyncWebServer.h>
+#include <Wire.h>
+
+#include "health.h"
+
+// INA228 die temperature, the meter board's temperature (the ESP8266 has no
+// sensor of its own). NAN with an INA226.
+float boardTempC = NAN;
 
 // ---------------------------------------------------------------------
 // current sensor: uncomment exactly one
@@ -39,27 +45,27 @@
 //         (MAX_CURRENT_AMPS * SHUNT_OHMS) must be <= 81.9 mV
 
 #define SENSOR_INA228
-//#define SENSOR_INA226
+// #define SENSOR_INA226
 
-#if defined(SENSOR_INA228) && defined(SENSOR_INA226)
-  #error "Define only one of SENSOR_INA228 or SENSOR_INA226"
-#elif defined(SENSOR_INA228)
-  #include <INA228.h>
-  typedef INA228 PowerSensor;
-  #define SENSOR_NAME "INA228"
-#elif defined(SENSOR_INA226)
-  #include <INA226.h>
-  typedef INA226 PowerSensor;
-  #define SENSOR_NAME "INA226"
+#if defined( SENSOR_INA228 ) && defined( SENSOR_INA226 )
+#error "Define only one of SENSOR_INA228 or SENSOR_INA226"
+#elif defined( SENSOR_INA228 )
+#include <INA228.h>
+typedef INA228 PowerSensor;
+#define SENSOR_NAME "INA228"
+#elif defined( SENSOR_INA226 )
+#include <INA226.h>
+typedef INA226 PowerSensor;
+#define SENSOR_NAME "INA226"
 #else
-  #error "Define SENSOR_INA228 or SENSOR_INA226"
+#error "Define SENSOR_INA228 or SENSOR_INA226"
 #endif
 
 // The web pages live in their own header.  The Arduino IDE tries to
 // generate prototypes from JavaScript functions inside a string, so
 // keeping the HTML out of the .ino works around that.
+#include "chart_js.h" // gzipped Chart.js, served at /chart.umd.js
 #include "html.h"
-#include "chart_js.h"   // gzipped Chart.js, served at /chart.umd.js
 
 // Wi-Fi network: WIFI_SSID and WIFI_PASSWORD live in secrets.h, which git
 // ignores. Copy secrets.h.example to secrets.h and fill them in.
@@ -67,33 +73,33 @@
 
 // Static IP, used on the secrets.h network. Set USE_STATIC_IP to 0 for DHCP.
 #define USE_STATIC_IP 1
-IPAddress STATIC_IP(192, 168, 8, 54);
-IPAddress STATIC_GATEWAY(192, 168, 8, 1);
-IPAddress STATIC_SUBNET(255, 255, 255, 0);
-IPAddress STATIC_DNS(192, 168, 8, 1);
+IPAddress STATIC_IP( 192, 168, 8, 54 );
+IPAddress STATIC_GATEWAY( 192, 168, 8, 1 );
+IPAddress STATIC_SUBNET( 255, 255, 255, 0 );
+IPAddress STATIC_DNS( 192, 168, 8, 1 );
 
 // ---------------------------------------------------------------------
 // hardware / configuration
 // ---------------------------------------------------------------------
 
 constexpr uint8_t DISPLAY_ADDRESS = 0x3C;
-constexpr uint8_t SENSOR_ADDRESS  = 0x41;   // INA228/INA226 I2C address, change to match your board
-constexpr float SHUNT_OHMS        = 0.002f;
-constexpr float MAX_CURRENT_AMPS  = 25.0f;
+constexpr uint8_t SENSOR_ADDRESS = 0x41; // INA228/INA226 I2C address, change to match your board
+constexpr float SHUNT_OHMS = 0.002f;
+constexpr float MAX_CURRENT_AMPS = 25.0f;
 
-constexpr uint32_t SAMPLE_INTERVAL_MS  = 500;
-constexpr uint32_t WH_SAVE_INTERVAL_MS = 10UL * 60UL * 1000UL;  // save Wh every 10 minutes
-constexpr uint32_t WIFI_TIMEOUT_MS     = 15000;
-constexpr size_t   EEPROM_BYTES        = 256;
+constexpr uint32_t SAMPLE_INTERVAL_MS = 500;
+constexpr uint32_t WH_SAVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // save Wh every 10 minutes
+constexpr uint32_t WIFI_TIMEOUT_MS = 15000;
+constexpr size_t EEPROM_BYTES = 256;
 
-const char *SETUP_AP_NAME = "PowerMeter";   // open access point used for setup
+const char *SETUP_AP_NAME = "PowerMeter"; // open access point used for setup
 
 // Common 128x64 SH1106 I2C display.
-Adafruit_SH1106G display(128, 64, &Wire, -1);
-PowerSensor ina(SENSOR_ADDRESS);
+Adafruit_SH1106G display( 128, 64, &Wire, -1 );
+PowerSensor ina( SENSOR_ADDRESS );
 
-AsyncWebServer server(80);
-AsyncWebSocket ws("/ws");
+AsyncWebServer server( 80 );
+AsyncWebSocket ws( "/ws" );
 
 // ---------------------------------------------------------------------
 // state
@@ -110,8 +116,8 @@ float power = 0.0f;
 float resistance = 0.0f;
 double wattHours = 0.0;
 
-char essid[33];      // up to 32 SSID bytes + '\0'
-char password[64];   // up to 63 password bytes + '\0'
+char essid[33];    // up to 32 SSID bytes + '\0'
+char password[64]; // up to 63 password bytes + '\0'
 
 bool setupPortal = false;
 bool restartPending = false;
@@ -122,55 +128,52 @@ uint32_t restartAt = 0;
 // ---------------------------------------------------------------------
 
 struct nvData {
-  uint32_t magic;
-  char essid[33];
-  char password[64];
-  double wattHours;
+    uint32_t magic;
+    char essid[33];
+    char password[64];
+    double wattHours;
 };
 
 // Change the magic whenever the layout of nvData changes.
-constexpr uint32_t EEPROM_MAGIC = 0x57484D32;  // "WHM2"
+constexpr uint32_t EEPROM_MAGIC = 0x57484D32; // "WHM2"
 
 void loadNVData() {
-  nvData saved{};
-  EEPROM.get(0, saved);
+    nvData saved{};
+    EEPROM.get( 0, saved );
 
-  if (saved.magic == EEPROM_MAGIC) {
-    // Force termination in case EEPROM contains malformed data.
-    saved.essid[sizeof(saved.essid) - 1] = '\0';
-    saved.password[sizeof(saved.password) - 1] = '\0';
+    if( saved.magic == EEPROM_MAGIC ) {
+        // Force termination in case EEPROM contains malformed data.
+        saved.essid[sizeof( saved.essid ) - 1] = '\0';
+        saved.password[sizeof( saved.password ) - 1] = '\0';
 
-    strncpy(essid, saved.essid, sizeof(essid) - 1);
-    essid[sizeof(essid) - 1] = '\0';
+        strncpy( essid, saved.essid, sizeof( essid ) - 1 );
+        essid[sizeof( essid ) - 1] = '\0';
 
-    strncpy(password, saved.password, sizeof(password) - 1);
-    password[sizeof(password) - 1] = '\0';
+        strncpy( password, saved.password, sizeof( password ) - 1 );
+        password[sizeof( password ) - 1] = '\0';
 
-    wattHours = (isfinite(saved.wattHours) && saved.wattHours >= 0.0)
-                  ? saved.wattHours
-                  : 0.0;
+        wattHours = ( isfinite( saved.wattHours ) && saved.wattHours >= 0.0 ) ? saved.wattHours : 0.0;
 
-    Serial.printf("Saved SSID: %s\n", essid);
-  } else {
-    essid[0] = '\0';
-    password[0] = '\0';
-    wattHours = 0.0;
-  }
+        Serial.printf( "Saved SSID: %s\n", essid );
+    } else {
+        essid[0] = '\0';
+        password[0] = '\0';
+        wattHours = 0.0;
+    }
 }
 
 void saveNVData() {
-  nvData saved{};
-  saved.magic = EEPROM_MAGIC;
-  strncpy(saved.essid, essid, sizeof(saved.essid) - 1);
-  strncpy(saved.password, password, sizeof(saved.password) - 1);
-  saved.wattHours = wattHours;
+    nvData saved{};
+    saved.magic = EEPROM_MAGIC;
+    strncpy( saved.essid, essid, sizeof( saved.essid ) - 1 );
+    strncpy( saved.password, password, sizeof( saved.password ) - 1 );
+    saved.wattHours = wattHours;
 
-  EEPROM.put(0, saved);
-  bool committed = EEPROM.commit();
-  Serial.printf("EEPROM commit: %s; saved SSID: '%s'\n",
-                committed ? "OK" : "FAILED", essid);
+    EEPROM.put( 0, saved );
+    bool committed = EEPROM.commit();
+    Serial.printf( "EEPROM commit: %s; saved SSID: '%s'\n", committed ? "OK" : "FAILED", essid );
 
-  lastWhSaveMs = millis();
+    lastWhSaveMs = millis();
 }
 
 // ---------------------------------------------------------------------
@@ -178,166 +181,167 @@ void saveNVData() {
 // ---------------------------------------------------------------------
 
 void readSensor() {
-  if (!sensorReady) return;
+    if( !sensorReady )
+        return;
 
-  const uint32_t now = millis();
-  const uint32_t elapsedMs = lastSampleForWhMs ? now - lastSampleForWhMs : 0;
-  lastSampleForWhMs = now;
+    const uint32_t now = millis();
+    const uint32_t elapsedMs = lastSampleForWhMs ? now - lastSampleForWhMs : 0;
+    lastSampleForWhMs = now;
 
-  // Round to mV / mA.
-  voltage = round(ina.getBusVoltage() * 1000.0) / 1000.0;
-  current = round(ina.getCurrent() * 1000.0) / 1000.0;
+    // Round to mV / mA.
+    voltage = round( ina.getBusVoltage() * 1000.0 ) / 1000.0;
+#if defined( SENSOR_INA228 )
+    boardTempC = ina.getTemperature(); // the INA228's die, on the meter board
+#endif
+    current = round( ina.getCurrent() * 1000.0 ) / 1000.0;
 
-  // Ignore noise around zero.
-  if (fabsf(current) < 0.005f)
-    current = 0.0f;
+    // Ignore noise around zero.
+    if( fabsf( current ) < 0.005f )
+        current = 0.0f;
 
-  power = voltage * current;
-  resistance = (fabsf(current) > 0.0001f) ? fabsf(voltage / current) : 0.0f;
+    power = voltage * current;
+    resistance = ( fabsf( current ) > 0.0001f ) ? fabsf( voltage / current ) : 0.0f;
 
-  // Integrate power in Wh.  Signed power allows net energy to decrease
-  // if the measured current reverses direction.
-  if (elapsedMs > 0) {
-    wattHours += (double)power * ((double)elapsedMs / 3600000.0);
-  }
+    // Integrate power in Wh.  Signed power allows net energy to decrease
+    // if the measured current reverses direction.
+    if( elapsedMs > 0 ) {
+        wattHours += (double)power * ( (double)elapsedMs / 3600000.0 );
+    }
 }
 
 void updateDisplay() {
-  char line[32];
+    char line[32];
 
-  display.clearDisplay();
-  display.setTextSize(1);
-  display.setTextColor(SH110X_WHITE);
+    display.clearDisplay();
+    display.setTextSize( 1 );
+    display.setTextColor( SH110X_WHITE );
 
-  snprintf(line, sizeof(line), "V: %.3f V", voltage);
-  display.setCursor(0, 0);
-  display.println(line);
+    snprintf( line, sizeof( line ), "V: %.3f V", voltage );
+    display.setCursor( 0, 0 );
+    display.println( line );
 
-  snprintf(line, sizeof(line), "I: %.3f A", current);
-  display.setCursor(0, 11);
-  display.println(line);
+    snprintf( line, sizeof( line ), "I: %.3f A", current );
+    display.setCursor( 0, 11 );
+    display.println( line );
 
-  snprintf(line, sizeof(line), "P: %.3f W", power);
-  display.setCursor(0, 22);
-  display.println(line);
+    snprintf( line, sizeof( line ), "P: %.3f W", power );
+    display.setCursor( 0, 22 );
+    display.println( line );
 
-  snprintf(line, sizeof(line), "R: %.2f ohm", resistance);
-  display.setCursor(0, 33);
-  display.println(line);
+    snprintf( line, sizeof( line ), "R: %.2f ohm", resistance );
+    display.setCursor( 0, 33 );
+    display.println( line );
 
-  snprintf(line, sizeof(line), "Energy: %.3f Wh", wattHours);
-  display.setCursor(0, 44);
-  display.println(line);
+    snprintf( line, sizeof( line ), "Energy: %.3f Wh", wattHours );
+    display.setCursor( 0, 44 );
+    display.println( line );
 
-  snprintf(line, sizeof(line), "Free RAM: %lu bytes", (unsigned long)ESP.getFreeHeap());
-  display.setCursor(0, 55);
-  display.println(line);
+    snprintf( line, sizeof( line ), "Free RAM: %lu bytes", (unsigned long)ESP.getFreeHeap() );
+    display.setCursor( 0, 55 );
+    display.println( line );
 
-  display.display();
+    display.display();
 }
 
-void showMessage(const char *msg) {
-  display.clearDisplay();
-  display.setCursor(0, 0);
-  display.print(msg);
-  display.display();
+void showMessage( const char *msg ) {
+    display.clearDisplay();
+    display.setCursor( 0, 0 );
+    display.print( msg );
+    display.display();
 }
 
 // ---------------------------------------------------------------------
 // web server / WebSocket
 // ---------------------------------------------------------------------
 
-void handleWebSocketMessage(void *arg, uint8_t *data, size_t len) {
-  AwsFrameInfo *info = (AwsFrameInfo *)arg;
+void handleWebSocketMessage( void *arg, uint8_t *data, size_t len ) {
+    AwsFrameInfo *info = (AwsFrameInfo *)arg;
 
-  // Only handle complete, single-frame text messages.
-  if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
-    if (len == strlen("resetWattHours") &&
-        memcmp(data, "resetWattHours", len) == 0) {
-      wattHours = 0.0;
+    // Only handle complete, single-frame text messages.
+    if( info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT ) {
+        if( len == strlen( "resetWattHours" ) && memcmp( data, "resetWattHours", len ) == 0 ) {
+            wattHours = 0.0;
+        }
     }
-  }
 }
 
-void onWebSocketEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
-                      AwsEventType type, void *arg, uint8_t *data, size_t len) {
-  if (type == WS_EVT_DATA) {
-    handleWebSocketMessage(arg, data, len);
-  }
+void onWebSocketEvent( AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len ) {
+    if( type == WS_EVT_DATA ) {
+        handleWebSocketMessage( arg, data, len );
+    }
 }
 
 // The latest readings as JSON, for the WebSocket and /api/power.
-void powerJson(char *json, size_t size) {
-  snprintf(json, size,
-           "{\"voltage\":%.3f,\"current\":%.3f,\"power\":%.3f,"
-           "\"resistance\":%.3f,\"wattHours\":%.6f}",
-           voltage, current, power, resistance, wattHours);
+void powerJson( char *json, size_t size ) {
+    snprintf( json, size,
+              "{\"voltage\":%.3f,\"current\":%.3f,\"power\":%.3f,"
+              "\"resistance\":%.3f,\"wattHours\":%.6f}",
+              voltage, current, power, resistance, wattHours );
 }
 
 // Push the latest readings to every connected browser as JSON.
 void sendPowerData() {
-  char json[200];
-  powerJson(json, sizeof(json));
-  ws.textAll(json);
+    char json[200];
+    powerJson( json, sizeof( json ) );
+    ws.textAll( json );
 }
 
 void setupWebServer() {
-  ws.onEvent(onWebSocketEvent);
-  server.addHandler(&ws);
+    ws.onEvent( onWebSocketEvent );
+    server.addHandler( &ws );
 
-  // In setup mode "/" is the Wi-Fi form, otherwise the dashboard.
-  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send_P(200, "text/html", setupPortal ? setup_html : index_html);
-  });
+    // In setup mode "/" is the Wi-Fi form, otherwise the dashboard.
+    server.on( "/", HTTP_GET, []( AsyncWebServerRequest *request ) { request->send_P( 200, "text/html", setupPortal ? setup_html : index_html ); } );
 
-  // Chart.js, stored gzipped in flash.  Browsers unzip it themselves.
-  server.on("/chart.umd.js", HTTP_GET, [](AsyncWebServerRequest *request) {
-    AsyncWebServerResponse *response = request->beginResponse(
-      200, "application/javascript", chart_js_gz, chart_js_gz_len);
-    response->addHeader("Content-Encoding", "gzip");
-    response->addHeader("Cache-Control", "max-age=86400");
-    request->send(response);
-  });
+    // Chart.js, stored gzipped in flash.  Browsers unzip it themselves.
+    server.on( "/chart.umd.js", HTTP_GET, []( AsyncWebServerRequest *request ) {
+        AsyncWebServerResponse *response = request->beginResponse( 200, "application/javascript", chart_js_gz, chart_js_gz_len );
+        response->addHeader( "Content-Encoding", "gzip" );
+        response->addHeader( "Cache-Control", "max-age=86400" );
+        request->send( response );
+    } );
 
-  // The latest readings as JSON, for other boards to poll (the same data
-  // the WebSocket pushes).
-  server.on("/api/power", HTTP_GET, [](AsyncWebServerRequest *request) {
-    char json[200];
-    powerJson(json, sizeof(json));
-    request->send(200, "application/json", json);
-  });
+    // The latest readings as JSON, for other boards to poll (the same data
+    // the WebSocket pushes).
+    server.on( "/api/power", HTTP_GET, []( AsyncWebServerRequest *request ) {
+        char json[200];
+        powerJson( json, sizeof( json ) );
+        String out( json );
+        out.remove( out.length() - 1 ); // the closing brace
+        out += F( ",\"health\":" );
+        out += healthJson( boardTempC );
+        out += '}';
+        request->send( 200, "application/json", out );
+    } );
 
-  // Wi-Fi setup form target.
-  server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request) {
-    if (!request->hasParam("ssid", true) ||
-        !request->hasParam("password", true)) {
-      request->send(400, "text/plain", "Missing network name or password.");
-      return;
-    }
+    // Wi-Fi setup form target.
+    server.on( "/save", HTTP_POST, []( AsyncWebServerRequest *request ) {
+        if( !request->hasParam( "ssid", true ) || !request->hasParam( "password", true ) ) {
+            request->send( 400, "text/plain", "Missing network name or password." );
+            return;
+        }
 
-    String newSsid = request->getParam("ssid", true)->value();
-    String newPassword = request->getParam("password", true)->value();
+        String newSsid = request->getParam( "ssid", true )->value();
+        String newPassword = request->getParam( "password", true )->value();
 
-    if (newSsid.length() == 0 || newSsid.length() > 32 ||
-        newPassword.length() > 63) {
-      request->send(400, "text/plain", "SSID or password is too long.");
-      return;
-    }
+        if( newSsid.length() == 0 || newSsid.length() > 32 || newPassword.length() > 63 ) {
+            request->send( 400, "text/plain", "SSID or password is too long." );
+            return;
+        }
 
-    newSsid.toCharArray(essid, sizeof(essid));
-    newPassword.toCharArray(password, sizeof(password));
+        newSsid.toCharArray( essid, sizeof( essid ) );
+        newPassword.toCharArray( password, sizeof( password ) );
 
-    saveNVData();
+        saveNVData();
 
-    request->send(200, "text/html",
-                  "<p>Settings saved. The device is restarting.</p>");
+        request->send( 200, "text/html", "<p>Settings saved. The device is restarting.</p>" );
 
-    // Restart from loop() so the response can be sent first.
-    restartPending = true;
-    restartAt = millis() + 1000;
-  });
+        // Restart from loop() so the response can be sent first.
+        restartPending = true;
+        restartAt = millis() + 1000;
+    } );
 
-  server.begin();
+    server.begin();
 }
 
 // ---------------------------------------------------------------------
@@ -345,58 +349,58 @@ void setupWebServer() {
 // ---------------------------------------------------------------------
 
 // Try one network.  Returns true when connected.
-bool connectToWiFi(const char *ssid, const char *pass, bool staticIp) {
-  if (ssid[0] == '\0') return false;
+bool connectToWiFi( const char *ssid, const char *pass, bool staticIp ) {
+    if( ssid[0] == '\0' )
+        return false;
 
-  char msg[64];
-  snprintf(msg, sizeof(msg), "Connecting to %s", ssid);
-  showMessage(msg);
-  delay(1000);
+    char msg[64];
+    snprintf( msg, sizeof( msg ), "Connecting to %s", ssid );
+    showMessage( msg );
+    delay( 1000 );
 
-  WiFi.disconnect();
-  WiFi.mode(WIFI_STA);
-  if (staticIp) {
-    if (!WiFi.config(STATIC_IP, STATIC_GATEWAY, STATIC_SUBNET, STATIC_DNS)) {
-      Serial.println("Static IP setup failed; using DHCP.");
+    WiFi.disconnect();
+    WiFi.mode( WIFI_STA );
+    if( staticIp ) {
+        if( !WiFi.config( STATIC_IP, STATIC_GATEWAY, STATIC_SUBNET, STATIC_DNS ) ) {
+            Serial.println( "Static IP setup failed; using DHCP." );
+        }
+    } else {
+        // Back to DHCP for a network saved from the setup page.
+        WiFi.config( IPAddress( 0, 0, 0, 0 ), IPAddress( 0, 0, 0, 0 ), IPAddress( 0, 0, 0, 0 ) );
     }
-  } else {
-    // Back to DHCP for a network saved from the setup page.
-    WiFi.config(IPAddress(0, 0, 0, 0), IPAddress(0, 0, 0, 0), IPAddress(0, 0, 0, 0));
-  }
-  WiFi.begin(ssid, pass);
-  Serial.printf("Connecting to Wi-Fi: %s", ssid);
+    WiFi.begin( ssid, pass );
+    Serial.printf( "Connecting to Wi-Fi: %s", ssid );
 
-  const uint32_t startMs = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - startMs < WIFI_TIMEOUT_MS) {
-    snprintf(msg, sizeof(msg), "Trying %s (%lus)", ssid,
-             (unsigned long)((millis() - startMs) / 1000));
-    showMessage(msg);
-    delay(100);
-    Serial.print(".");
-  }
-  Serial.println();
+    const uint32_t startMs = millis();
+    while( WiFi.status() != WL_CONNECTED && millis() - startMs < WIFI_TIMEOUT_MS ) {
+        snprintf( msg, sizeof( msg ), "Trying %s (%lus)", ssid, (unsigned long)( ( millis() - startMs ) / 1000 ) );
+        showMessage( msg );
+        delay( 100 );
+        Serial.print( "." );
+    }
+    Serial.println();
 
-  return WiFi.status() == WL_CONNECTED;
+    return WiFi.status() == WL_CONNECTED;
 }
 
 // Start an open access point that serves the Wi-Fi setup page.
 void startSetupPortal() {
-  showMessage("Setup Mode\nConnect to essid PowerMeter with no password\nhttp://192.168.4.1");
-  delay(1000);
+    showMessage( "Setup Mode\nConnect to essid PowerMeter with no password\nhttp://192.168.4.1" );
+    delay( 1000 );
 
-  Serial.println("Wi-Fi connection failed; starting setup AP.");
+    Serial.println( "Wi-Fi connection failed; starting setup AP." );
 
-  WiFi.disconnect();
-  WiFi.mode(WIFI_AP);
+    WiFi.disconnect();
+    WiFi.mode( WIFI_AP );
 
-  // No password argument means an open access point.
-  if (WiFi.softAP(SETUP_AP_NAME)) {
-    setupPortal = true;
-    Serial.print("Setup AP started. Open http://");
-    Serial.println(WiFi.softAPIP());
-  } else {
-    Serial.println("Failed to start setup AP.");
-  }
+    // No password argument means an open access point.
+    if( WiFi.softAP( SETUP_AP_NAME ) ) {
+        setupPortal = true;
+        Serial.print( "Setup AP started. Open http://" );
+        Serial.println( WiFi.softAPIP() );
+    } else {
+        Serial.println( "Failed to start setup AP." );
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -409,86 +413,91 @@ void startSetupPortal() {
 // match the true average. Short conversions, not a multiple of 1 ms, spread over a
 // few hundred PWM periods fix that. Temperature isn't measured, so it's left out.
 void configureAveraging() {
-#if defined(SENSOR_INA228)
-  ina.setMode(INA228_MODE_CONT_BUS_SHUNT);
-  ina.setBusVoltageConversionTime(INA228_280_us);
-  ina.setShuntVoltageConversionTime(INA228_280_us);
-  ina.setAverage(INA228_512_SAMPLES);       // 512 x ~0.56 ms = ~290 ms
+#if defined( SENSOR_INA228 )
+    // Temperature too, for the board temperature in "health": a 50 us
+    // conversion adds little, 512 x ~0.61 ms = ~310 ms, still inside the
+    // 500 ms sample interval.
+    ina.setMode( INA228_MODE_CONT_TEMP_BUS_SHUNT );
+    ina.setBusVoltageConversionTime( INA228_280_us );
+    ina.setShuntVoltageConversionTime( INA228_280_us );
+    ina.setTemperatureConversionTime( INA228_50_us );
+    ina.setAverage( INA228_512_SAMPLES );
 #else
-  ina.setBusVoltageConversionTime(INA226_332_us);
-  ina.setShuntVoltageConversionTime(INA226_332_us);
-  ina.setAverage(INA226_512_SAMPLES);       // 512 x ~0.66 ms = ~340 ms
+    ina.setBusVoltageConversionTime( INA226_332_us );
+    ina.setShuntVoltageConversionTime( INA226_332_us );
+    ina.setAverage( INA226_512_SAMPLES ); // 512 x ~0.66 ms = ~340 ms
 #endif
 }
 
 void setup() {
-  Serial.begin(115200);
-  Serial.println("starting up...");
+    Serial.begin( 115200 );
+    Serial.println( "starting up..." );
 
-  EEPROM.begin(EEPROM_BYTES);
-  loadNVData();
+    EEPROM.begin( EEPROM_BYTES );
+    loadNVData();
 
-  Wire.begin();
+    Wire.begin();
 
-  sensorReady = ina.begin();
-  if (sensorReady) {
-    // Sets the sensor's shunt calibration and current range.
-    int err = ina.setMaxCurrentShunt(MAX_CURRENT_AMPS, SHUNT_OHMS);
-    if (err != 0) {
-      Serial.printf(SENSOR_NAME " calibration failed (error %d); check SHUNT_OHMS and MAX_CURRENT_AMPS\n", err);
+    sensorReady = ina.begin();
+    if( sensorReady ) {
+        // Sets the sensor's shunt calibration and current range.
+        int err = ina.setMaxCurrentShunt( MAX_CURRENT_AMPS, SHUNT_OHMS );
+        if( err != 0 ) {
+            Serial.printf( SENSOR_NAME " calibration failed (error %d); check SHUNT_OHMS and MAX_CURRENT_AMPS\n", err );
+        }
+        configureAveraging();
+    } else {
+        Serial.println( F( SENSOR_NAME " not found; sensor readings will remain zero" ) );
     }
-    configureAveraging();
-  } else {
-    Serial.println(F(SENSOR_NAME " not found; sensor readings will remain zero"));
-  }
 
-  display.begin(DISPLAY_ADDRESS, true);
-  display.setTextSize(1);
-  display.setTextColor(SH110X_WHITE);
-  showMessage("Starting WiFi...");
+    display.begin( DISPLAY_ADDRESS, true );
+    display.setTextSize( 1 );
+    display.setTextColor( SH110X_WHITE );
+    showMessage( "Starting WiFi..." );
 
-  setupPortal = false;
-  // secrets.h network first, then one saved from the setup page.
-  const char *joined = nullptr;
-  if (connectToWiFi(WIFI_SSID, WIFI_PASSWORD, USE_STATIC_IP)) {
-    joined = WIFI_SSID;
-  } else if (strcmp(essid, WIFI_SSID) != 0 && connectToWiFi(essid, password, false)) {
-    joined = essid;
-  }
+    setupPortal = false;
+    // secrets.h network first, then one saved from the setup page.
+    const char *joined = nullptr;
+    if( connectToWiFi( WIFI_SSID, WIFI_PASSWORD, USE_STATIC_IP ) ) {
+        joined = WIFI_SSID;
+    } else if( strcmp( essid, WIFI_SSID ) != 0 && connectToWiFi( essid, password, false ) ) {
+        joined = essid;
+    }
 
-  if (joined) {
-    char msg[48];
-    snprintf(msg, sizeof(msg), "Connected %s", joined);
-    showMessage(msg);
+    if( joined ) {
+        char msg[48];
+        snprintf( msg, sizeof( msg ), "Connected %s", joined );
+        showMessage( msg );
 
-    Serial.print("Connected. IP: ");
-    Serial.println(WiFi.localIP());
-  } else {
-    startSetupPortal();
-  }
+        Serial.print( "Connected. IP: " );
+        Serial.println( WiFi.localIP() );
+    } else {
+        startSetupPortal();
+    }
 
-  setupWebServer();
-  Serial.println("setup() finished.");
+    setupWebServer();
+    Serial.println( "setup() finished." );
 }
 
 void loop() {
-  const uint32_t now = millis();
+    const uint32_t now = millis();
+    healthTick();
 
-  if (restartPending && static_cast<int32_t>(now - restartAt) >= 0) {
-    ESP.restart();
-  }
+    if( restartPending && static_cast<int32_t>( now - restartAt ) >= 0 ) {
+        ESP.restart();
+    }
 
-  if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
-    lastSampleMs = now;
-    readSensor();
-    updateDisplay();
-    sendPowerData();
-  }
+    if( now - lastSampleMs >= SAMPLE_INTERVAL_MS ) {
+        lastSampleMs = now;
+        readSensor();
+        updateDisplay();
+        sendPowerData();
+    }
 
-  // Avoid wearing out the flash: only save the Wh total periodically.
-  if (now - lastWhSaveMs >= WH_SAVE_INTERVAL_MS) {
-    saveNVData();
-  }
+    // Avoid wearing out the flash: only save the Wh total periodically.
+    if( now - lastWhSaveMs >= WH_SAVE_INTERVAL_MS ) {
+        saveNVData();
+    }
 
-  ws.cleanupClients();
+    ws.cleanupClients();
 }

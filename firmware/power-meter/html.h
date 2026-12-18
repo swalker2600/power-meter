@@ -33,7 +33,6 @@ const char setup_html[] PROGMEM = R"rawliteral(
 </html>
 )rawliteral";
 
-
 const char index_html[] PROGMEM = R"WEBPAGE(
 <!DOCTYPE html>
 <html lang="en">
