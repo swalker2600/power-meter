@@ -33,131 +33,40 @@ const char setup_html[] PROGMEM = R"rawliteral(
 </html>
 )rawliteral";
 
-const char index_html[] PROGMEM = R"WEBPAGE(
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-
-  <script src="/chart.umd.js"></script>
-
-  <style>
-    body {
-      margin: 0;
-      padding: 12px;
-      background-color: #111827;
-      color: white;
-      font-family: Arial, sans-serif;
-    }
-
-    h1 {
-      text-align: center;
-    }
-
-    .chartGrid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
-      max-width: 1400px;
-      margin: auto;
-    }
-
-    .chartBox {
-      height: 280px;
-      background-color: #1f2937;
-      padding: 10px;
-      border-radius: 10px;
-    }
-
-    .values {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 10px;
-      max-width: 1400px;
-      margin: 16px auto;
-    }
-
-    .valueBox {
-      background-color: #1f2937;
-      padding: 12px;
-      border-radius: 10px;
-      text-align: center;
-    }
-
-    .valueLabel {
-      color: #9ca3af;
-      font-size: 14px;
-    }
-
-    .valueNumber {
-      font-size: 20px;
-      font-weight: bold;
-      margin-top: 6px;
-    }
-
-    button {
-      display: block;
-      margin: 16px auto;
-      padding: 12px 20px;
-      border: none;
-      border-radius: 8px;
-      background-color: #dc2626;
-      color: white;
-      font-size: 16px;
-    }
-
-    @media screen and (max-width: 700px) {
-      .chartGrid {
-        grid-template-columns: 1fr;
-      }
-
-      .values {
-        grid-template-columns: repeat(2, 1fr);
-      }
-    }
-  </style>
-</head>
-
-<body>
-  <h1>Power Monitor</h1>
-
-  <div class="chartGrid">
-    <div class="chartBox"><canvas id="voltageChart"></canvas></div>
-    <div class="chartBox"><canvas id="currentChart"></canvas></div>
-    <div class="chartBox"><canvas id="powerChart"></canvas></div>
-    <div class="chartBox"><canvas id="wattHoursChart"></canvas></div>
-  </div>
-
-  <div class="values">
-    <div class="valueBox">
-      <div class="valueLabel">Voltage</div>
-      <div class="valueNumber"><span id="voltageValue">0.00</span> V</div>
-    </div>
-
-    <div class="valueBox">
-      <div class="valueLabel">Current</div>
-      <div class="valueNumber"><span id="currentValue">0.00</span> A</div>
-    </div>
-
-    <div class="valueBox">
-      <div class="valueLabel">Power</div>
-      <div class="valueNumber"><span id="powerValue">0.00</span> W</div>
-    </div>
-
-    <div class="valueBox">
-      <div class="valueLabel">Resistance</div>
-      <div class="valueNumber"><span id="resistanceValue">0.00</span> Ohms</div>
-    </div>
-
-    <div class="valueBox">
-      <div class="valueLabel">Watt Hours</div>
-      <div class="valueNumber"><span id="wattHoursValue">0.000</span> Wh</div>
-    </div>
-  </div>
-
-  <button onclick="resetWattHours()">Reset Watt Hours</button>
-  <div id="health" style="margin-top:12px;color:#888;font-size:13px"></div>
+const char index_html[] PROGMEM = R"WEBPAGE(<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Power meter</title>
+<script src="/chart.umd.js"></script>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;max-width:1100px}
+h1{font-size:1.2em;margin:0 0 12px}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.c{background:#222;border-radius:8px;padding:10px}
+.c small{display:block;color:#9ab}
+.c b{font-size:1.5em;font-weight:600}
+.charts{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px}
+.chart{background:#222;border-radius:8px;padding:10px;height:240px}
+@media(max-width:700px){.charts{grid-template-columns:1fr}}
+button{background:#333;color:#eee;border:1px solid #555;border-radius:4px;padding:6px 10px;font-size:1em;cursor:pointer}
+button.off{background:#7f1d1d;border-color:#b91c1c}
+#s{color:#777;font-size:.8em;margin-top:12px}
+</style></head><body>
+<h1>Power meter</h1>
+<div class="g">
+ <div class="c"><small>Volts</small><b><span id="voltageValue">--</span> V</b></div>
+ <div class="c"><small>Amps</small><b><span id="currentValue">--</span> A</b></div>
+ <div class="c"><small>Watts</small><b><span id="powerValue">--</span> W</b></div>
+ <div class="c"><small>Load resistance</small><b><span id="resistanceValue">--</span> &Omega;</b></div>
+ <div class="c"><small>Energy</small><b><span id="wattHoursValue">--</span> Wh</b></div>
+</div>
+<div class="charts">
+ <div class="chart"><canvas id="voltageChart"></canvas></div>
+ <div class="chart"><canvas id="currentChart"></canvas></div>
+ <div class="chart"><canvas id="powerChart"></canvas></div>
+ <div class="chart"><canvas id="wattHoursChart"></canvas></div>
+</div>
+<button class="off" onclick="resetWattHours()">Reset energy (Wh)</button>
+<div id="s"></div>
 
   <script>
     var socket;
@@ -188,19 +97,17 @@ const char index_html[] PROGMEM = R"WEBPAGE(
             title: {
               display: true,
               text: title,
-              color: "#ffffff"
+              color: "#9ab"
             }
           },
           scales: {
             x: {
-              ticks: {
-                color: "#aaaaaa"
-              }
+              ticks: { display: false },
+              grid: { color: "#333" }
             },
             y: {
-              ticks: {
-                color: "#aaaaaa"
-              }
+              ticks: { color: "#777" },
+              grid: { color: "#333" }
             }
           }
         }
@@ -243,7 +150,10 @@ const char index_html[] PROGMEM = R"WEBPAGE(
         addPoint(wattHoursChart, data.wattHours);
       };
 
+      socket.onopen = function() { refreshHealth(); };
+
       socket.onclose = function() {
+        document.getElementById('s').textContent = 'connection lost, retrying\u2026';
         setTimeout(connectWebSocket, 2000);
       };
     }
@@ -261,7 +171,7 @@ const char index_html[] PROGMEM = R"WEBPAGE(
     async function refreshHealth() {
       try {
         const d = await (await fetch('/api/power', { cache: 'no-store' })).json();
-        if (d.health) document.getElementById('health').textContent = (h => `up ${fmtUp(h.uptime_s)} · RAM free ${(h.heap_free/1024).toFixed(1)} KB (min ${(h.heap_min/1024).toFixed(1)}, largest block ${(h.heap_largest/1024).toFixed(1)})`+(h.cpu_temp_c!=null?` · board ${h.cpu_temp_c.toFixed(1)} \u00b0C`:'')+` · last reset: ${h.reset_reason}`)(d.health);
+        if (d.health) document.getElementById('s').textContent = (h => `up ${fmtUp(h.uptime_s)} · RAM free ${(h.heap_free/1024).toFixed(1)} KB (min ${(h.heap_min/1024).toFixed(1)}, largest block ${(h.heap_largest/1024).toFixed(1)})`+(h.cpu_temp_c!=null?` · board ${h.cpu_temp_c.toFixed(1)} \u00b0C`:'')+` · last reset: ${h.reset_reason}`)(d.health);
       } catch (e) {}
     }
     refreshHealth();
