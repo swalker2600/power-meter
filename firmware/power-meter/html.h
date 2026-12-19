@@ -157,6 +157,7 @@ const char index_html[] PROGMEM = R"WEBPAGE(
   </div>
 
   <button onclick="resetWattHours()">Reset Watt Hours</button>
+  <div id="health" style="margin-top:12px;color:#888;font-size:13px"></div>
 
   <script>
     var socket;
@@ -254,6 +255,17 @@ const char index_html[] PROGMEM = R"WEBPAGE(
     }
 
     connectWebSocket();
+
+    // board health (uptime, memory, INA228 temperature) every 10 s
+    function fmtUp(s){const d=Math.floor(s/86400),hh=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+'d ':'')+hh+'h '+m+'m';}
+    async function refreshHealth() {
+      try {
+        const d = await (await fetch('/api/power', { cache: 'no-store' })).json();
+        if (d.health) document.getElementById('health').textContent = (h => `up ${fmtUp(h.uptime_s)} · RAM free ${(h.heap_free/1024).toFixed(1)} KB (min ${(h.heap_min/1024).toFixed(1)}, largest block ${(h.heap_largest/1024).toFixed(1)})`+(h.cpu_temp_c!=null?` · board ${h.cpu_temp_c.toFixed(1)} \u00b0C`:'')+` · last reset: ${h.reset_reason}`)(d.health);
+      } catch (e) {}
+    }
+    refreshHealth();
+    setInterval(refreshHealth, 10000);
   </script>
 </body>
 </html>
