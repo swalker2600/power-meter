@@ -81,6 +81,14 @@ At boot the meter joins that network at the static IP `192.168.8.54` (gateway an
 
 If that network can't be reached within 15 seconds, the meter tries a network saved from the setup page (with DHCP), and if that fails too it starts setup mode.
 
+### Updates over Wi-Fi
+
+1. Add `#define OTA_PASSWORD "your-update-password"` to `secrets.h`. Without that line, updates over Wi-Fi are off.
+2. Upload once over USB, then press the reset button once. The first update over Wi-Fi can fail to restart the board if you skip the reset.
+3. From then on, pick the `power-meter` network port in the Arduino IDE and upload as usual. It asks for the password.
+
+Nothing is measured during an update, and the Wh total is saved before the restart. If an update fails, the old firmware keeps running. Updates are off in setup mode, because that access point has no password.
+
 ### Setup mode
 
 1. With no reachable network the meter starts an open access point called **PowerMeter**.

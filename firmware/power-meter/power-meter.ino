@@ -19,13 +19,18 @@
     "PowerMeter" with a setup page at http://192.168.4.1.
   - The Wh total and any network saved from the setup page are kept in
     EEPROM (flash).
+  - Updates over Wi-Fi: define OTA_PASSWORD in secrets.h, upload once over
+    USB, press the reset button once, then pick the "power-meter" network
+    port in the Arduino IDE.
 */
 
 #include <Adafruit_GFX.h>
 #include <Adafruit_SH110X.h>
 #include <Arduino.h>
+#include <ArduinoOTA.h>
 #include <EEPROM.h>
 #include <ESP8266WiFi.h>
+#include <ESP8266mDNS.h>
 #include <ESPAsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <Wire.h>
@@ -70,6 +75,10 @@ typedef INA226 PowerSensor;
 // Wi-Fi network: WIFI_SSID and WIFI_PASSWORD live in secrets.h, which git
 // ignores. Copy secrets.h.example to secrets.h and fill them in.
 #include "secrets.h"
+
+// Name of the network port in the Arduino IDE, also http://power-meter.local
+// when updates over Wi-Fi are on.
+const char *HOSTNAME = "power-meter";
 
 // Static IP, used on the secrets.h network. Set USE_STATIC_IP to 0 for DHCP.
 #define USE_STATIC_IP 1
@@ -404,6 +413,56 @@ void startSetupPortal() {
 }
 
 // ---------------------------------------------------------------------
+// updates over Wi-Fi
+// ---------------------------------------------------------------------
+
+// Off unless secrets.h defines OTA_PASSWORD: without a password anyone on the
+// network could replace the firmware. The update runs inside
+// ArduinoOTA.handle(), so nothing is measured until it's done. If it fails,
+// the old firmware keeps running.
+#if defined( OTA_PASSWORD )
+constexpr uint16_t OTA_PORT = 8266;
+bool otaStarted = false;
+
+void otaBegin() {
+    static_assert( sizeof( OTA_PASSWORD ) > 1, "OTA_PASSWORD in secrets.h is empty" );
+    ArduinoOTA.setPort( OTA_PORT );
+    ArduinoOTA.setHostname( HOSTNAME );
+    ArduinoOTA.setPassword( OTA_PASSWORD );
+    ArduinoOTA.onStart( []() {
+        Serial.println( "Update started" );
+        showMessage( "Updating..." );
+    } );
+    ArduinoOTA.onProgress( []( unsigned int done, unsigned int total ) {
+        static uint8_t shown = 255;
+        uint8_t pct = 0;
+        if( total > 0 )
+            pct = (uint8_t)( done * 100ULL / total );
+        if( pct / 10 == shown / 10 )
+            return; // drawing takes time, so only every 10 %
+        shown = pct;
+        char msg[24];
+        snprintf( msg, sizeof( msg ), "Updating... %u%%", pct );
+        showMessage( msg );
+    } );
+    ArduinoOTA.onEnd( []() {
+        saveNVData(); // keep the Wh total
+        Serial.println( "Update done, restarting" );
+        showMessage( "Update done, restarting" );
+    } );
+    ArduinoOTA.onError( []( ota_error_t e ) {
+        if( e == OTA_AUTH_ERROR )
+            Serial.println( "Update failed (wrong password)" );
+        else
+            Serial.printf( "Update failed (error %u)\n", (unsigned)e );
+    } );
+    ArduinoOTA.begin(); // also starts mDNS
+    otaStarted = true;
+    Serial.println( "Updates over Wi-Fi are on" );
+}
+#endif
+
+// ---------------------------------------------------------------------
 // setup / loop
 // ---------------------------------------------------------------------
 
@@ -471,6 +530,9 @@ void setup() {
 
         Serial.print( "Connected. IP: " );
         Serial.println( WiFi.localIP() );
+#if defined( OTA_PASSWORD )
+        otaBegin(); // not in setup mode, that access point is open to anyone
+#endif
     } else {
         startSetupPortal();
     }
@@ -482,6 +544,10 @@ void setup() {
 void loop() {
     const uint32_t now = millis();
     healthTick();
+#if defined( OTA_PASSWORD )
+    if( otaStarted )
+        ArduinoOTA.handle();
+#endif
 
     if( restartPending && static_cast<int32_t>( now - restartAt ) >= 0 ) {
         ESP.restart();
